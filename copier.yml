@@ -478,6 +478,9 @@ smtp_canonical_domains:
     Example: [examplemail.com, example.org]
   default: []
 
+---
+!include copier-custom-backup.yml
+---
 backup_dst:
   type: str
   when: "{{ postgres_version|int >= 10 }}"

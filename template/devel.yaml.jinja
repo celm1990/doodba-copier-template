@@ -1,5 +1,11 @@
 {%- import "macros/_macros.jinja" as macros -%}
 {%- set whitelisted_hosts = whitelisted_hosts_devel | default([]) -%}
+{#- Restoring rclone backups needs the Drive API and its token refresh endpoint #}
+{%- if backup_engine == "rclone" and backup_dst -%}
+{%- set whitelisted_hosts = (
+    (whitelisted_hosts or []) + ["oauth2.googleapis.com", "www.googleapis.com"]
+) | unique | list -%}
+{%- endif -%}
 {% if compose_version == "v1" -%}
 version: "2.4"
 
@@ -35,6 +41,12 @@ services:
         PIP_INSTALL_ODOO: "false"
         CLEAN: "false"
         COMPILE: "false"
+    {%- if backup_engine == "rclone" and backup_dst and compose_version != "v1" %}
+    env_file:
+      # Optional, only needed to restore backups
+      - path: ${DOODBA_RCLONE_ENV_FILE:-.docker/rclone.env}
+        required: false
+    {%- endif %}
     environment:
       DOODBA_ENVIRONMENT: "${DOODBA_ENVIRONMENT-devel}"
       INITIAL_LANG: "{{ odoo_initial_lang }}"
@@ -54,6 +66,16 @@ services:
       WDB_WEB_PORT: "${PORT_PREFIX:-{{ macros.version_major(odoo_version) -}} }984"
       # To avoid installing demo data export DOODBA_WITHOUT_DEMO=all
       WITHOUT_DEMO: "${DOODBA_WITHOUT_DEMO-false}"
+      {%- if backup_engine == "rclone" and backup_dst %}
+      # Read-only access to the backups for restore-from-backup
+      BACKUP_DST: "{{ backup_dst }}"
+      {%- if not backup_dst.startswith(":") %}
+      RCLONE_CONFIG_{{ backup_dst.split(":", 1)[0] | upper }}_TYPE: drive
+      {%- endif %}
+      # Remotes are configured with environment variables, not with a config file
+      RCLONE_CONFIG: /dev/null
+      RCLONE_DRIVE_SCOPE: drive.readonly
+      {%- endif %}
     volumes:
       - ./odoo/custom:/opt/odoo/custom:ro,z
       - ./odoo/auto:/opt/odoo/auto:rw,z

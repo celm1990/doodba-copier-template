@@ -1509,6 +1509,44 @@ def restoredb(c, backup, dbname="devel", neutralize=True, force=False):
 
 
 @task(
+    positional=["source_db"],
+    help={
+        "source_db": "Name of the backed up DB, as in production.",
+        "dump": "Dump to restore, as listed in the backups. Default: 'latest'.",
+        "dbname": "The DB that will be DESTROYED and restored. Default: 'devel'.",
+        "force": "Replace an existing DB other than 'devel' without asking."
+        " Default: False",
+    },
+)
+def restore_from_backup(c, source_db, dbname="devel", dump="latest", force=False):
+    """Restore a DB and its filestore straight from the rclone backups.
+
+    Needs the rclone backup engine and the read-only credentials, see
+    docs/backups-rclone.md. Neutralizes the DB in v16+.
+    """
+    if not (PROJECT_ROOT / "odoo" / "custom" / "rclone").is_dir():
+        raise exceptions.Exit("This project does not use the rclone backup engine.", 1)
+    with c.cd(str(PROJECT_ROOT)):
+        if not force and dbname != "devel" and _db_exists(c, dbname):
+            if not sys.stdin.isatty():
+                raise exceptions.Exit(
+                    f"DB {dbname} already exists. Use --force to replace it.", 1
+                )
+            answer = input(f"DB {dbname} will be DESTROYED. Type its name to confirm: ")
+            if answer.strip() != dbname:
+                raise exceptions.Exit("Restore cancelled.", 1)
+        cur_state = c.run(f"{DOCKER_COMPOSE_CMD} stop odoo", pty=True).stdout
+        args = " ".join(shlex.quote(arg) for arg in (source_db, dump, dbname))
+        c.run(
+            _db_run_cmd(f"restore-from-backup -f {args}"),
+            env=UID_ENV,
+            pty=True,
+        )
+        if "Stopping" in cur_state:
+            c.run(f"{DOCKER_COMPOSE_CMD} start odoo", pty=True)
+
+
+@task(
     help={
         "module_name": "Name of the module to scaffold.",
         "path": "Path where to create the module. Default: current directory.",

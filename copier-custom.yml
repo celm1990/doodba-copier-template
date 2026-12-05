@@ -20,6 +20,129 @@ traefik_version:
     v2.9: 2
     v3.2: 3
 
+# Same as upstream, but with the rclone engine it defaults to a Google Drive path
+backup_dst:
+  type: str
+  when: "{{ postgres_version|int >= 10 }}"
+  default: "{{ ':drive:' ~ project_name if backup_engine == 'rclone' else '' }}"
+  help: >-
+    If you want to use an Amazon S3 bucket, write its URL like
+    `boto3+s3://example_bucket[/example/path]` to make sure it works fine.
+
+    If you want to use any other backend, supply any URL supported by Duplicity (our
+    choice backup engine; read http://duplicity.nongnu.org/vers8/duplicity.1.html#sect7
+    for those URL formats).
+
+    With the rclone engine, write an rclone path instead. For Google Drive, use
+    `:drive:<folder>`, relative to the folder set in `RCLONE_DRIVE_ROOT_FOLDER_ID`.
+
+    If you don't want backups, leave this empty.
+
+    Where should the backups be stored?
+
+# Same as upstream, but only asked with the duplicity engine
+backup_image_version:
+  type: str
+  when: "{{ backup_dst and backup_engine != 'rclone' }}"
+  default: "latest"
+  help: >-
+    Doodba uses the docker-duplicity image to make the backups.
+
+    Which version of the image do you want to use? You can check which ones are
+    available in
+    https://github.com/orgs/Tecnativa/packages/container/docker-duplicity-postgres/versions
+    and
+    https://github.com/orgs/Tecnativa/packages/container/docker-duplicity-postgres-s3/versions
+
+# Same as upstream, but the rclone engine only sends reports with an SMTP relay
+backup_email_from:
+  type: str
+  when: "{{ backup_dst and (backup_engine != 'rclone' or smtp_relay_host) }}"
+  help: >-
+    The backup container will send email reports if the SMTP relay is properly
+    configured.
+
+    What email address should it use to send them?
+  default: ""
+
+# Same as upstream, but the rclone engine only sends reports with an SMTP relay
+backup_email_to:
+  type: str
+  when: "{{ backup_dst and (backup_engine != 'rclone' or smtp_relay_host) }}"
+  help: >-
+    Where to send those backup reports?
+  default: ""
+
+# Same as upstream, but the rclone engine only sends reports with an SMTP relay
+backup_smtp_report_success:
+  type: bool
+  when: "{{ backup_dst and (backup_engine != 'rclone' or smtp_relay_host) }}"
+  help: >-
+    Keep a close eye on your backup jobs!
+
+    If enabled (default), backup jobs report via SMTP regardless of exit status.
+
+    Otherwise, backup jobs only report via SMTP if one or more jobs failed.
+  default: true
+
+# Same as upstream, but only asked with the duplicity engine
+backup_deletion:
+  default: false
+  type: bool
+  when: "{{ backup_dst and backup_engine != 'rclone' }}"
+  help: >-
+    If you're using S3, you probably want to delete outdated backups using bucket
+    lifecycle rules. If you use other storage backend, then you probably want to enable
+    outdated backups deletion using duplicity itself.
+
+    So, do you want to enable duplicity backup deletion via cron?
+
+# Same as upstream, but only asked with the duplicity engine
+backup_aws_access_key_id:
+  secret: true
+  type: str
+  default: ""
+  when: "{{ 's3:' in backup_dst|string and backup_engine != 'rclone' }}"
+  help: >-
+    If you're using AWS S3 to store backups, provide here your access key ID.
+
+# Same as upstream, but only asked with the duplicity engine
+backup_aws_secret_access_key:
+  secret: true
+  type: str
+  default: ""
+  when: "{{ 's3:' in backup_dst|string and backup_engine != 'rclone' }}"
+  help: >-
+    If you're using AWS S3 to store backups, provide here your secret access key.
+
+# Same as upstream, but only asked with the duplicity engine
+backup_passphrase:
+  secret: true
+  type: str
+  default: example-backup-passphrase
+  when: "{{ backup_dst and backup_engine != 'rclone' }}"
+  help: >-
+    ⚠️ This passphrase is critical for security, so keep it safe. You will need it to
+    restore backups.
+
+    Which will be your backups passphrase?
+
+# Same as upstream, but only asked with the duplicity engine
+backup_backend_password:
+  secret: true
+  type: str
+  default: example-backup-backend-password
+  when: "{{ backup_dst and backup_engine != 'rclone' }}"
+  help: >-
+    ⚠️ This password is critical for security, so keep it safe. You will need it to
+    restore backups.
+
+    This password is supported by most duplicity backends (like SFTP) which are password
+    capable. If your backend uses it, setting it here will safely store it in an
+    environment variable, that is more secure than setting it in the backend url.
+
+    Which will be your backups password?
+
 domains_prod:
   type: yaml
   multiline: true

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Install rclone and restore-from-backup, to restore the rclone backups in devel and
+# test (see docs/backups-rclone.md)
+set -euo pipefail
+version=1.76.0
+arch=$(dpkg --print-architecture)
+curl -fsSL -o /tmp/rclone.deb \
+    "https://downloads.rclone.org/v$version/rclone-v$version-linux-$arch.deb"
+dpkg -i /tmp/rclone.deb
+rm /tmp/rclone.deb
+install -m 755 /opt/odoo/custom/rclone/restore-from-backup /usr/local/bin/

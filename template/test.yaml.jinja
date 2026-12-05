@@ -4,6 +4,12 @@
 {%- import "macros/_traefik3_labels.yml.jinja" as traefik3_labels -%}
 {%- set _key = traefik2_labels.key(project_name, odoo_version, "test") -%}
 {%- set whitelisted_hosts = whitelisted_hosts_test|default([]) -%}
+{#- Restoring rclone backups needs the Drive API and its token refresh endpoint #}
+{%- if backup_engine == "rclone" and backup_dst -%}
+{%- set whitelisted_hosts = (
+    (whitelisted_hosts or []) + ["oauth2.googleapis.com", "www.googleapis.com"]
+) | unique | list -%}
+{%- endif -%}
 {%- set domain_spec = domain_spec|default(domains_test) -%}
 {% if compose_version == "v1" -%}
 version: "2.4"
@@ -17,6 +23,10 @@ services:
     env_file:
       - .docker/odoo.env
       - .docker/db-access.env
+      {%- if backup_engine == "rclone" and backup_dst and compose_version != "v1" %}
+      - path: .docker/rclone.env
+        required: false
+      {%- endif %}
     environment:
       DOODBA_ENVIRONMENT: "${DOODBA_ENVIRONMENT-test}"
       LIST_DB: "{{ odoo_listdb_staging | tojson }}"
@@ -25,6 +35,16 @@ services:
       {%- endif %}
       # To install demo data export DOODBA_WITHOUT_DEMO=false
       WITHOUT_DEMO: "${DOODBA_WITHOUT_DEMO-{{ 'all' if odoo_version < 19.0 else 'True'}}}"
+      {%- if backup_engine == "rclone" and backup_dst %}
+      # Read-only access to the backups for restore-from-backup
+      BACKUP_DST: "{{ backup_dst }}"
+      {%- if not backup_dst.startswith(":") %}
+      RCLONE_CONFIG_{{ backup_dst.split(":", 1)[0] | upper }}_TYPE: drive
+      {%- endif %}
+      # Remotes are configured with environment variables, not with a config file
+      RCLONE_CONFIG: /dev/null
+      RCLONE_DRIVE_SCOPE: drive.readonly
+      {%- endif %}
       SMTP_PORT: "1025"
       SMTP_SERVER: smtplocal
       # Just in case you use queue_job

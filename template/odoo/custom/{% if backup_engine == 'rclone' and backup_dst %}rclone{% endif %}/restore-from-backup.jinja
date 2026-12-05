@@ -1,0 +1,96 @@
+#!/bin/bash
+# Restore a database and its filestore from the rclone backups in $BACKUP_DST.
+#
+# Usage: restore-from-backup [-f] DB [DUMP|latest] [TARGET_DB]
+#
+#   -f         Replace TARGET_DB and its filestore if they exist.
+#   DB         Database name used in the backup.
+#   DUMP       Dump file name in $BACKUP_DST/db/DB/ (default: the latest one).
+#   TARGET_DB  Database to create (default: $PGDATABASE).
+#
+# Run it in the odoo service, with Odoo stopped:
+#
+#   docker compose stop odoo
+#   docker compose run --rm odoo restore-from-backup -f DB
+set -euo pipefail
+
+: "${BACKUP_DST:?BACKUP_DST must be set to the rclone backups destination}"
+FILESTORE_DIR=${FILESTORE_DIR:-/var/lib/odoo/filestore}
+
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*"
+}
+
+usage() {
+    sed -n '2,14s/^# \{0,1\}//p' "$0"
+    exit 2
+}
+
+force=false
+while getopts f opt; do
+    case $opt in
+    f) force=true ;;
+    *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
+if [ $# -lt 1 ] || [ $# -gt 3 ]; then
+    usage
+fi
+db=$1
+dump=${2:-latest}
+target=${3:-${PGDATABASE:?PGDATABASE is not set; pass TARGET_DB}}
+
+if [ "$dump" = latest ]; then
+    dump=$(rclone lsf --files-only --include "${db}_*.dump" "$BACKUP_DST/db/$db" | sort | tail -n 1)
+    if [ -z "$dump" ]; then
+        log "ERROR: no dump found in $BACKUP_DST/db/$db"
+        exit 1
+    fi
+fi
+ts=${dump#"${db}"_}
+ts=${ts%.dump}
+dest="$FILESTORE_DIR/$target"
+
+exists=$(psql -d postgres -AtXc "SELECT 1 FROM pg_database WHERE datname = '$target'")
+if [ -n "$exists" ]; then
+    if ! $force; then
+        log "ERROR: database $target already exists; use -f to replace it"
+        exit 1
+    fi
+    log "Dropping database $target"
+    dropdb "$target"
+fi
+if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+    if ! $force; then
+        log "ERROR: $dest is not empty; use -f to replace it"
+        exit 1
+    fi
+    log "Deleting filestore $dest"
+    rm -rf "$dest"
+fi
+
+log "Restoring $BACKUP_DST/db/$db/$dump into database $target"
+createdb "$target"
+rclone cat "$BACKUP_DST/db/$db/$dump" |
+    pg_restore --no-owner --no-privileges --exit-on-error -d "$target"
+
+log "Restoring filestore of $db into $dest"
+mkdir -p "$dest"
+rclone copy "$BACKUP_DST/filestore/$db" "$dest"
+# Files deleted after the dump may still be referenced by it
+deleted_dirs=$(rclone lsf --dirs-only "$BACKUP_DST/filestore-deleted/$db" 2>/dev/null || true)
+for dir in $deleted_dirs; do
+    dir=${dir%/}
+    if ! [[ $dir < $ts ]]; then
+        log "Restoring filestore files deleted in $dir"
+        rclone copy --ignore-existing "$BACKUP_DST/filestore-deleted/$db/$dir" "$dest"
+    fi
+done
+{%- if odoo_version >= 16 %}
+
+log "Neutralizing database $target"
+odoo neutralize -d "$target"
+{%- endif %}
+
+log "Database $target restored from $dump"
