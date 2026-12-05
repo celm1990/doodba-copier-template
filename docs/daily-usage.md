@@ -238,8 +238,9 @@ docker compose -f prod.yaml up -d
 #### Backups
 
 Backups are only available in the production environment. They are provided by
-[docker-duplicity](https://github.com/Tecnativa/docker-duplicity). The structure of the
-backed up folder:
+[docker-duplicity](https://github.com/Tecnativa/docker-duplicity), or by rclone if you
+chose that backup engine (see [Rclone backups](backups-rclone.md)). The structure of the
+duplicity backed up folder:
 
 ```
 ├── prod.sql

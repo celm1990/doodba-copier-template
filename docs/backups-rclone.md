@@ -1,0 +1,227 @@
+<!-- START doctoc generated TOC please keep comment here to allow auto update -->
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
+<summary>Table of contents</summary>
+
+- [Rclone backups](#rclone-backups)
+  - [How it works](#how-it-works)
+  - [Setup from scratch](#setup-from-scratch)
+    - [1. Choose the Google account and the folder](#1-choose-the-google-account-and-the-folder)
+    - [2. Create a Google OAuth client](#2-create-a-google-oauth-client)
+    - [3. Get the token](#3-get-the-token)
+    - [4. Answer the template questions](#4-answer-the-template-questions)
+    - [5. Set the credentials on the server](#5-set-the-credentials-on-the-server)
+    - [6. Start and check the service](#6-start-and-check-the-service)
+    - [7. Run the first backup](#7-run-the-first-backup)
+  - [Restoring](#restoring)
+
+<!-- END doctoc generated TOC please keep comment here to allow auto update -->
+
+# Rclone backups
+
+When you answer `rclone` to the backup engine question, the production `backup` service
+is built from the generated `backup/` folder instead of using
+[docker-duplicity](https://github.com/Tecnativa/docker-duplicity). It is designed for
+big filestores and Google Drive:
+
+- Database dumps (`pg_dump -Fc`) are streamed to Drive, without writing them to the
+  local disk.
+- The filestore is synced incrementally: Odoo never modifies a stored file, so after the
+  first run only new files are uploaded.
+- Restoring needs one dump and the filestore folder, never a chain of incremental
+  archives.
+
+The image is based on `postgres:<postgres_version>-alpine`, so `pg_dump` always matches
+the database server, and adds a pinned [rclone](https://rclone.org) binary.
+
+## How it works
+
+The backup runs every day at 23:00 by default (`backup_rclone_schedule`, in the
+`backup_tz` timezone). Every run, for each database matching the Odoo DB filter:
+
+1. Dumps the database to a hidden `.partial` file and renames it only when `pg_dump` and
+   the upload succeeded, so a truncated dump never gets a valid name.
+2. Syncs the filestore after the dump, so every file referenced by the dump is uploaded.
+3. Deletes dumps older than `backup_rclone_db_retention_days`, and `filestore-deleted`
+   folders older than `backup_rclone_deleted_retention_days`. Retention only runs after
+   a successful dump of that database, so the last good dump is never deleted. Dumps of
+   databases that no longer exist are kept until you delete them.
+
+Runs never overlap. Logs go to the container output, and if the project has an SMTP
+relay, a report is mailed to `backup_email_to` on failure (or always, if
+`backup_smtp_report_success` is enabled).
+
+Layout of the destination:
+
+```
+<backup_dst>/
+├── db/
+│   └── <db>/
+│       └── <db>_<UTC timestamp>.dump
+├── filestore/
+│   └── <db>/...                       # Mirror of the current filestore
+└── filestore-deleted/
+    └── <db>/
+        └── <UTC timestamp>/...        # Files deleted or replaced in that run
+```
+
+## Setup from scratch
+
+### 1. Choose the Google account and the folder
+
+Use a dedicated Google account (or a Google Workspace shared drive) for backups: the
+token gives access to the whole Drive of that account, and the upload limit (750 GB per
+day) is counted per user.
+
+In Google Drive, create the folder that will hold the backups, for example
+`odoo-backups`, and copy its ID from its URL:
+`https://drive.google.com/drive/folders/<folder ID>`. For a shared drive, copy the
+shared drive ID from its URL instead.
+
+### 2. Create a Google OAuth client
+
+Rclone's shared client works, but it is heavily rate limited, so create your own once
+(it can be reused by every project):
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create or select a
+   project.
+2. Enable the **Google Drive API** (_APIs & Services_ > _Library_).
+3. Configure the **OAuth consent screen** (_Google Auth Platform_ > _Branding_ and
+   _Audience_):
+   - With Google Workspace, choose the **Internal** audience.
+   - Otherwise choose **External** and then **Publish app** (status "In production").
+     Refresh tokens of apps in "Testing" status expire after 7 days, which would stop
+     the backups. Google does not need to verify the app for your own use: you will see
+     an "unverified app" warning once, when authorizing.
+4. Create the client (_Clients_ > _Create client_), type **Desktop app**. Copy its
+   **client ID** and **client secret**.
+
+More details in the
+[rclone documentation](https://rclone.org/drive/#making-your-own-client-id).
+
+### 3. Get the token
+
+On any computer with a web browser, [install rclone](https://rclone.org/install/) and
+run:
+
+```sh
+rclone authorize "drive" "<client ID>" "<client secret>"
+```
+
+Log in with the backup Google account and accept the permissions. Rclone prints a JSON
+token like:
+
+```json
+{"access_token": "...", "token_type": "Bearer", "refresh_token": "...", "expiry": "..."}
+```
+
+Keep the whole JSON, in a single line: the server uses its `refresh_token` to get new
+access tokens on every run, in memory, so it never needs to be updated unless you revoke
+it or it stays unused for 6 months.
+
+### 4. Answer the template questions
+
+When copying or updating the project with Copier:
+
+- `backup_engine`: `rclone`.
+- `backup_rclone_schedule`: cron expression, `0 23 * * *` (daily at 23:00) by default.
+- `backup_rclone_db_retention_days` and `backup_rclone_deleted_retention_days`: days to
+  keep dumps and deleted filestore files (30 by default). Keep the second one at least
+  as long as the first one, or older dumps may miss files when restored.
+- `backup_dst`: `:drive:<path>`, the path relative to the folder of step 1. It defaults
+  to `:drive:<project_name>`, so you only need to accept it.
+- `backup_tz`, `backup_email_from`, `backup_email_to` and `backup_smtp_report_success`
+  work like with duplicity. The other duplicity questions are ignored.
+
+This generates the `backup/` folder (image and scripts), the `backup` service in
+`prod.yaml` and `.docker/backup.env`.
+
+### 5. Set the credentials on the server
+
+`.docker/` is ignored by git, so credentials are never committed. On the production
+server, `.docker/backup.env` must define:
+
+| Variable                      | Value                                               |
+| ----------------------------- | --------------------------------------------------- |
+| `RCLONE_DRIVE_CLIENT_ID`      | Client ID of step 2 (empty: rclone's shared client) |
+| `RCLONE_DRIVE_CLIENT_SECRET`  | Client secret of step 2                             |
+| `RCLONE_DRIVE_TOKEN`          | JSON token of step 3, in one line, without quotes   |
+| `RCLONE_DRIVE_ROOT_FOLDER_ID` | Folder ID of step 1 (empty: root of "My Drive")     |
+| `RCLONE_DRIVE_TEAM_DRIVE`     | Shared drive ID of step 1, only if you use one      |
+
+The names don't depend on the project or the remote name, so the deployment tool (for
+example Ansible) can write the same variables in every project. The remote type and
+scope are already set in `prod.yaml`.
+
+Optional variables in the project `.env` file:
+
+- `BACKUP_RCLONE_TRANSFERS`: parallel uploads (default `4`).
+- `BACKUP_RCLONE_BWLIMIT`: bandwidth limit, like `10M` or `08:00,5M 20:00,off` (default
+  `off`).
+
+### 6. Start and check the service
+
+The image is built on the server, so build it again whenever `backup/` changes (for
+example after a template update):
+
+```sh
+docker compose -f prod.yaml build backup
+docker compose -f prod.yaml up -d backup
+# Check access to Drive; it lists the folders in the backup folder
+docker compose -f prod.yaml exec backup rclone lsd :drive:
+```
+
+### 7. Run the first backup
+
+```sh
+docker compose -f prod.yaml exec backup backup.sh
+```
+
+The first run uploads the whole filestore. Google Drive allows uploading 750 GB per day
+and user, so a big filestore can take more than a day: when Drive reports the limit, the
+run stops with an error, and the next run (manual or scheduled) continues where it
+stopped, because rclone skips the files already uploaded. Deleted files skip the Drive
+trash, so they don't keep using your quota.
+
+Then check the backup folder in Drive has `db/` and `filestore/`, and do a test restore
+(below) into another database.
+
+## Restoring
+
+`restore.sh` downloads a dump, restores it into a new database, and restores the
+filestore of that dump into the filestore volume. It needs the filestore volume mounted
+with write access in `/mnt/restore`, so run it with `docker compose run`, not with
+`docker compose exec` (the running service mounts the filestore read-only in another
+path, and the script refuses to restore it into the container's own filesystem):
+
+```sh
+# Latest dump of "prod" into a new database called "prod_copy"
+docker compose -f prod.yaml run --rm -v filestore:/mnt/restore backup \
+    restore.sh prod latest prod_copy
+
+# List the available dumps
+docker compose -f prod.yaml exec backup rclone lsf :drive:myproject/db/prod
+
+# A specific dump, keeping the original database name (it must not exist)
+docker compose -f prod.yaml run --rm -v filestore:/mnt/restore backup \
+    restore.sh prod prod_20250101T230000Z.dump
+```
+
+It refuses to overwrite an existing database or a non-empty filestore folder. It runs:
+
+1. `rclone copyto` of the dump to a temporary folder.
+2. `createdb` and `pg_restore --no-owner -j $RESTORE_JOBS` (default 4 jobs).
+3. `rclone copy` of `filestore/<db>`, plus every `filestore-deleted/<db>/<timestamp>`
+   folder newer than the dump with `--ignore-existing`, so files deleted after the dump
+   are also restored.
+4. `chown` of the restored filestore to `ODOO_UID:ODOO_GID` (default `1000:1000`, the
+   Doodba Odoo user).
+
+If the restored database is not going to be production, neutralize it before starting
+Odoo, so it does not send emails or run production integrations (Odoo 16 and later):
+
+```sh
+docker compose -f prod.yaml run --rm odoo odoo neutralize -d prod_copy
+```
+
+To restore into another server, follow the same steps in a project with the same
+`backup_dst` and credentials.

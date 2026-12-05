@@ -1,0 +1,48 @@
+# Backup customizations on top of the upstream Doodba template.
+#
+# Included right before the upstream `backup_dst` question. It only adds new
+# questions; upstream backup questions are not overridden, so the ones that
+# only apply to duplicity are still asked (and ignored) with the rclone engine.
+
+backup_engine:
+  type: str
+  default: duplicity
+  when: "{{ postgres_version|int >= 10 }}"
+  choices:
+    "Duplicity (full + incremental archives)": duplicity
+    "Rclone (streamed DB dumps + incremental filestore sync)": rclone
+  help: >-
+    Which engine will make the backups (only used if you set a backup destination in the
+    next question)?
+
+    Duplicity is the upstream Doodba engine. Rclone streams compressed `pg_dump`
+    archives to the destination and syncs the filestore incrementally, which suits big
+    filestores and Google Drive. With rclone, the backup destination must be an rclone
+    path like `:drive:myproject` (the default), and the duplicity-specific questions
+    (image version, deletion, passphrase, passwords, AWS keys) are ignored.
+
+backup_rclone_schedule:
+  type: str
+  default: "0 23 * * *"
+  when: &backup_rclone "{{ backup_engine == 'rclone' }}"
+  help: >-
+    When should the rclone backup run? Use cron syntax, evaluated in the backup
+    timezone.
+
+backup_rclone_db_retention_days:
+  type: int
+  default: 30
+  when: *backup_rclone
+  validator: "{% if backup_rclone_db_retention_days < 1 %}Must be at least 1{% endif %}"
+  help: >-
+    How many days should database dumps be kept?
+
+backup_rclone_deleted_retention_days:
+  type: int
+  default: 30
+  when: *backup_rclone
+  validator: >-
+    {% if backup_rclone_deleted_retention_days < 1 %}Must be at least 1{% endif %}
+  help: >-
+    How many days should files deleted from the filestore be kept in the backup? They
+    are needed to restore older database dumps.

@@ -1,0 +1,15 @@
+ARG RCLONE_VERSION=1.76
+FROM rclone/rclone:${RCLONE_VERSION} AS rclone
+
+# Same major version as the database server, so pg_dump can always dump it
+FROM postgres:{{ postgres_version }}-alpine
+COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
+COPY entrypoint.sh backup.sh restore.sh /usr/local/bin/
+# Remotes are configured with RCLONE_CONFIG_* variables; an empty config file
+# avoids a warning on every rclone call
+RUN chmod a+x /usr/local/bin/entrypoint.sh /usr/local/bin/backup.sh \
+        /usr/local/bin/restore.sh \
+    && mkdir -p /root/.config/rclone \
+    && touch /root/.config/rclone/rclone.conf
+ENTRYPOINT ["entrypoint.sh"]
+CMD ["crond", "-f", "-l", "8", "-d", "8"]

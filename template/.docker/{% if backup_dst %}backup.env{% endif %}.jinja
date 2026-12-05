@@ -1,4 +1,13 @@
 #jinja2: lstrip_blocks: "true", trim_blocks: "true"
+{%- if backup_engine == "rclone" %}
+# Google Drive credentials of the rclone backup, see docs/backups-rclone.md
+RCLONE_DRIVE_CLIENT_ID=
+RCLONE_DRIVE_CLIENT_SECRET=
+RCLONE_DRIVE_TOKEN=
+# Folder or shared drive where backup_dst lives (leave empty for My Drive root)
+RCLONE_DRIVE_ROOT_FOLDER_ID=
+RCLONE_DRIVE_TEAM_DRIVE=
+{%- else %}
 {%- if backup_aws_access_key_id %}
 AWS_ACCESS_KEY_ID={{ backup_aws_access_key_id }}
 {%- endif %}
@@ -8,4 +17,5 @@ AWS_SECRET_ACCESS_KEY={{ backup_aws_secret_access_key }}
 PASSPHRASE={{ backup_passphrase }}
 {%- if backup_backend_password %}
 BACKEND_PASSWORD={{ backup_backend_password }}
+{%- endif %}
 {%- endif %}

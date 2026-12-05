@@ -173,7 +173,7 @@ networks:
   {%- endif %}
 
 volumes:
-  {%- if backup_dst %}
+  {%- if backup_dst and backup_engine != "rclone" %}
   backup_cache:
   {%- endif %}
   filestore:
