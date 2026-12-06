@@ -36,11 +36,11 @@ services:
       {%- if postgres_version %}
       PGHOST: {{ _key }}-db
       {%- endif %}
-    {% if postgres_version or smtp_relay_host -%}
+    {%- if postgres_version or smtp_relay_host %}
     depends_on:
-    {% if postgres_version -%}
+      {%- if postgres_version %}
       - db
-    {%- endif %}
+      {%- endif %}
       {%- if smtp_relay_host %}
       - smtp
       {%- endif %}
