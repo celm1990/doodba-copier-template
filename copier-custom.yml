@@ -20,6 +20,26 @@ traefik_version:
     v2.9: 2
     v3.2: 3
 
+# Same as upstream, but with the rclone engine it defaults to a Google Drive path
+backup_dst:
+  type: str
+  when: "{{ postgres_version|int >= 10 }}"
+  default: "{{ ':drive:' ~ project_name if backup_engine == 'rclone' else '' }}"
+  help: >-
+    If you want to use an Amazon S3 bucket, write its URL like
+    `boto3+s3://example_bucket[/example/path]` to make sure it works fine.
+
+    If you want to use any other backend, supply any URL supported by Duplicity (our
+    choice backup engine; read http://duplicity.nongnu.org/vers8/duplicity.1.html#sect7
+    for those URL formats).
+
+    With the rclone engine, write an rclone path instead. For Google Drive, use
+    `:drive:<folder>`, relative to the folder set in `RCLONE_DRIVE_ROOT_FOLDER_ID`.
+
+    If you don't want backups, leave this empty.
+
+    Where should the backups be stored?
+
 domains_prod:
   type: yaml
   multiline: true
