@@ -198,6 +198,15 @@ trash, so they don't keep using your quota.
 Then check the backup folder in Drive has `db/` and `filestore/`, and do a test restore
 (below) into another database.
 
+To make a quick manual backup of the databases only, without syncing the filestore, add
+`--no-filestore`:
+
+```sh
+docker compose -f prod.yaml exec backup backup.sh --no-filestore
+```
+
+Restoring that dump restores the filestore as of the last full backup.
+
 ## Restoring
 
 `restore.sh` downloads a dump, restores it into a new database, and restores the

@@ -5,7 +5,10 @@
 #   1. Stream `pg_dump -Fc` to $DST/db/<db>/, under a hidden `.partial` name that
 #      is renamed only when the whole pipe succeeded.
 #   2. Sync the filestore to $DST/filestore/<db>/, keeping deleted or replaced
-#      files in $DST/filestore-deleted/<db>/<timestamp>/.
+#      files in $DST/filestore-deleted/<db>/<timestamp>/. Skipped with
+#      --no-filestore, to make a manual dump-only backup:
+#
+#        docker compose exec backup backup.sh --no-filestore
 #   3. Apply retention, only when the dump of this run succeeded, so the last
 #      good dump is never deleted.
 # Interrupted runs are resumable: rclone skips files already uploaded.
@@ -52,7 +55,9 @@ backup_database() {
         rclone deletefile "$partial" 2>/dev/null || true
         return 1
     fi
-    if [ -d "$FILESTORE_DIR/$db" ]; then
+    if ! $backup_filestore; then
+        log "Skipping the filestore of $db (--no-filestore)"
+    elif [ -d "$FILESTORE_DIR/$db" ]; then
         log "Syncing filestore of $db"
         if ! rclone sync "$FILESTORE_DIR/$db" "$DST/filestore/$db" \
             --backup-dir "$DST/filestore-deleted/$db/$ts" --stats-one-line \
@@ -158,6 +163,16 @@ send_report() {
     } | sendmail -S "$SMTP_HOST" -f "$from" $recipients ||
         log "ERROR: could not send the backup report"
 }
+
+backup_filestore=true
+case "${1:-}" in
+"") ;;
+--no-filestore) backup_filestore=false ;;
+*)
+    echo "Usage: $0 [--no-filestore]" >&2
+    exit 2
+    ;;
+esac
 
 exec 9>/tmp/backup.lock
 if ! flock -n 9; then

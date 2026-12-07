@@ -204,6 +204,21 @@ def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
         assert any(
             line.startswith("filestore-deleted/prod/") for line in listing.splitlines()
         )
+        # A manual dump-only run adds a dump but leaves the filestore untouched
+        write_filestore("echo three > /mnt/restore/filestore/prod/ab/abc1")
+        time.sleep(1)
+        output = backup_run("backup.sh", "--no-filestore")
+        assert "Skipping the filestore of prod (--no-filestore)" in output
+        listing = backup_run("rclone", "lsf", "-R", "--files-only", "bk:odoo/project")
+        assert (
+            len([line for line in listing.splitlines() if line.startswith("db/")]) == 3
+        )
+        assert (
+            backup_run("rclone", "cat", "bk:odoo/project/filestore/prod/ab/abc1")
+            == "two"
+        )
+        with pytest.raises(DockerException):
+            backup_run("backup.sh", "--bogus")
         docker.compose.run(
             "backup",
             ["restore.sh", "prod", "latest", "restored"],
