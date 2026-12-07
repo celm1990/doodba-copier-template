@@ -45,7 +45,9 @@ backup_database() {
     partial="$DST/db/$db/.${db}_$ts.dump.partial"
     final="$DST/db/$db/${db}_$ts.dump"
     log "Dumping database $db to $final"
-    if ! pg_dump -Fc --no-owner --no-privileges -d "$db" | rclone rcat "$partial"; then
+    if ! pg_dump -Fc --no-owner --no-privileges -d "$db" |
+        rclone rcat "$partial" --stats-one-line --stats 5m \
+            --stats-log-level NOTICE; then
         log "ERROR: dump of $db failed"
         rclone deletefile "$partial" 2>/dev/null || true
         return 1
