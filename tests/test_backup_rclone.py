@@ -1,6 +1,7 @@
 """Tests for the backup engine selection (duplicity or rclone)."""
 
 import os
+import re
 import time
 from pathlib import Path
 
@@ -73,12 +74,21 @@ def test_backup_rclone_config(
         {
             "backup_dst": "s3:bucket/myproject",
             "backup_engine": "rclone",
+            "postgres_version": "",
             "smtp_relay_host": "smtp.example.com",
         },
     )
     answers = _answers(rclone_smtp)
     assert REPORT_QUESTIONS <= answers
     assert not DUPLICITY_QUESTIONS & answers
+    # An external database server is backed up too, with the newest pg_dump
+    services = DockerClient(compose_files=[rclone_smtp / "prod.yaml"]).compose.config(
+        return_json=True
+    )["services"]
+    assert "db" not in services
+    assert set(services["backup"]["depends_on"]) == {"smtp"}
+    dockerfile = (rclone_smtp / "backup" / "Dockerfile").read_text()
+    assert re.search(r"^FROM postgres:\d+-alpine$", dockerfile, re.MULTILINE)
     # Prod: own image, read-only filestore and credentials with fixed names
     backup = DockerClient(compose_files=[rclone / "prod.yaml"]).compose.config(
         return_json=True

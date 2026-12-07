@@ -118,7 +118,7 @@ services:
       }}"
       SRS_SENDER_CLASSES: envelope_sender,header_sender
   {%- endif %}
-  {%- if backup_dst and postgres_version|float >= 10 and backup_engine == "rclone" %}
+  {%- if backup_dst and (not postgres_version or postgres_version|float >= 10) and backup_engine == "rclone" %}
 
   backup:
     build:
@@ -156,7 +156,7 @@ services:
       TZ: "{{ backup_tz }}"
     volumes:
       - filestore:/mnt/filestore:ro
-  {%- elif backup_dst and postgres_version|float >= 10 %}
+  {%- elif backup_dst and (not postgres_version or postgres_version|float >= 10) %}
 
   backup:
     image: ghcr.io/tecnativa/docker-duplicity-postgres{% if backup_dst.startswith(('boto3+s3://', 's3://', 's3+http://')) %}-s3{% endif %}:{{ backup_image_version }}

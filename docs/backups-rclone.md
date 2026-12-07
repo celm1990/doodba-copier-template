@@ -38,6 +38,10 @@ big filestores and Google Drive:
 The image is based on `postgres:<postgres_version>-alpine`, so `pg_dump` always matches
 the database server, and adds a pinned [rclone](https://rclone.org) binary.
 
+With an external PostgreSQL server, backups work the same, connecting to `pg_host`. As
+the server version is unknown, the image uses the newest PostgreSQL this Odoo version
+supports: `pg_dump` can dump older servers, but refuses newer ones.
+
 ## How it works
 
 The backup runs every day at 23:00 by default (`backup_rclone_schedule`, in the

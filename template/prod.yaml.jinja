@@ -145,7 +145,7 @@ services:
           - smtplocal
     restart: unless-stopped
   {%- endif %}
-  {%- if backup_dst and postgres_version|float >= 10 %}
+  {%- if backup_dst and (not postgres_version or postgres_version|float >= 10) %}
 
   backup:
     extends:
@@ -155,11 +155,15 @@ services:
       - .docker/backup.env
       - .docker/db-access.env
     restart: unless-stopped
+    {%- if postgres_version or smtp_relay_host %}
     depends_on:
+      {%- if postgres_version %}
       - db
+      {%- endif %}
       {%- if smtp_relay_host %}
       - smtp
       {%- endif %}
+    {%- endif %}
   {%- endif %}
 
 networks:

@@ -1,8 +1,9 @@
 ARG RCLONE_VERSION=1.76
 FROM rclone/rclone:${RCLONE_VERSION} AS rclone
 
-# Same major version as the database server, so pg_dump can always dump it
-FROM postgres:{{ postgres_version }}-alpine
+# Same major version as the database server, so pg_dump can always dump it; with an
+# external server, the newest one this Odoo supports, as pg_dump can dump older ones
+FROM postgres:{{ postgres_version or pg_per_odoo[odoo_version]['latest'] }}-alpine
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 COPY entrypoint.sh backup.sh restore.sh /usr/local/bin/
 # Remotes are configured with RCLONE_CONFIG_* variables; an empty config file

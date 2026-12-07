@@ -23,7 +23,7 @@ traefik_version:
 # Same as upstream, but with the rclone engine it defaults to a Google Drive path
 backup_dst:
   type: str
-  when: "{{ postgres_version|int >= 10 }}"
+  when: "{{ not postgres_version or postgres_version|float >= 10 }}"
   default: "{{ ':drive:' ~ project_name if backup_engine == 'rclone' else '' }}"
   help: >-
     If you want to use an Amazon S3 bucket, write its URL like
