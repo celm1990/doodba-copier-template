@@ -103,7 +103,9 @@ services:
       LOG_LEVEL: info
       {%- endif %}
       ENABLE_SRS: 1
+      {%- if smtp_relay_version|float < 14.0 %}
       ONE_DIR: 1
+      {%- endif %}
       PERMIT_DOCKER: connected-networks
       POSTFIX_INET_PROTOCOLS: ipv4
       POSTFIX_MESSAGE_SIZE_LIMIT: 52428800 # 50 MiB

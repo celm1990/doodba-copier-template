@@ -20,6 +20,28 @@ traefik_version:
     v2.9: 2
     v3.2: 3
 
+# Same as upstream, but never asked: the deployment writes the real password to
+# .docker/smtp.env, so the template only renders this placeholder
+smtp_relay_password:
+  secret: true
+  type: str
+  default: example-smtp-password
+  when: false
+  help: >-
+    What is your SMTP password?
+
+# Same as upstream, but defaults to docker-mailserver 17
+smtp_relay_version:
+  type: str
+  when: "{{ smtp_relay_host and true }}"
+  default: "17"
+  help: >-
+    Doodba uses docker-mailserver as the local mail relay.
+
+    Which version of the image do you want to use? You can check which ones are
+    available in
+    https://github.com/orgs/docker-mailserver/packages/container/docker-mailserver/versions
+
 # Same as upstream, but with the rclone engine it defaults to a Google Drive path
 backup_dst:
   type: str
