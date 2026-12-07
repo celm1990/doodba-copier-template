@@ -24,8 +24,7 @@ traefik_version:
 backup_dst:
   type: str
   when: "{{ not postgres_version or postgres_version|float >= 10 }}"
-  default:
-    "{{ ':drive:OdooBackups' ~ odoo_version|int if backup_engine == 'rclone' else '' }}"
+  default: "{{ ':drive:' if backup_engine == 'rclone' else '' }}"
   help: >-
     If you want to use an Amazon S3 bucket, write its URL like
     `boto3+s3://example_bucket[/example/path]` to make sure it works fine.
@@ -35,7 +34,8 @@ backup_dst:
     for those URL formats).
 
     With the rclone engine, write an rclone path instead. For Google Drive, use
-    `:drive:<folder>`, relative to the folder set in `RCLONE_DRIVE_ROOT_FOLDER_ID`.
+    `:drive:` to store them right in the folder set in `RCLONE_DRIVE_ROOT_FOLDER_ID`, or
+    `:drive:<folder>` for a subfolder of it.
 
     If you don't want backups, leave this empty.
 

@@ -18,8 +18,8 @@ backup_engine:
     Duplicity is the upstream Doodba engine. Rclone streams compressed `pg_dump`
     archives to the destination and syncs the filestore incrementally, which suits big
     filestores and Google Drive. With rclone, the backup destination must be an rclone
-    path like `:drive:OdooBackups18` (the default), and the duplicity-specific questions
-    (image version, deletion, passphrase, passwords, AWS keys) are not asked.
+    path like `:drive:` (the default), and the duplicity-specific questions (image
+    version, deletion, passphrase, passwords, AWS keys) are not asked.
 
 backup_rclone_schedule:
   type: str
