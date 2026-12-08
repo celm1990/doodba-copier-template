@@ -108,6 +108,17 @@ backup_smtp_report_success:
     Otherwise, backup jobs only report via SMTP if one or more jobs failed.
   default: true
 
+# Same as upstream, but defaults to Ecuador's timezone
+backup_tz:
+  type: str
+  default: America/Guayaquil
+  when: "{{ backup_dst and true }}"
+  help: >-
+    Set the timezone used by the backup cron for reports.
+
+    Visit https://www.cyberciti.biz/faq/linux-unix-set-tz-environment-variable/ to know
+    how to obtain a valid value for this variable.
+
 # Same as upstream, but only asked with the duplicity engine
 backup_deletion:
   default: false
