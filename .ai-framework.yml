@@ -1,0 +1,6 @@
+# Managed by Copier (ai-framework). Do not edit by hand; use `copier update -a .ai-framework.yml`.
+_commit: v0.1.4
+_src_path: gh:Spearhead-Odoo/ai-framework
+project_name: doodba-copier-template
+project_type: generic
+harness: claude
