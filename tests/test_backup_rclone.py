@@ -217,6 +217,27 @@ def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
             backup_run("rclone", "cat", "bk:odoo/project/filestore/prod/ab/abc1")
             == "two"
         )
+        # While another run syncs the filestore, a run still dumps the database
+        # and skips the filestore
+        docker.compose.execute(
+            "backup",
+            ["flock", "/tmp/filestore-prod.lock", "sleep", "60"],
+            detach=True,
+            tty=False,
+        )
+        # Let it take the lock; this also gives the run a new name
+        time.sleep(2)
+        output = backup_run("backup.sh")
+        assert "Another run is still syncing the filestore of prod" in output
+        listing = backup_run("rclone", "lsf", "-R", "--files-only", "bk:odoo/project")
+        assert (
+            len([line for line in listing.splitlines() if line.startswith("db/")]) == 4
+        )
+        assert (
+            backup_run("rclone", "cat", "bk:odoo/project/filestore/prod/ab/abc1")
+            == "two"
+        )
+        backup_run("pkill", "-f", "sleep 60")
         with pytest.raises(DockerException):
             backup_run("backup.sh", "--bogus")
         docker.compose.run(

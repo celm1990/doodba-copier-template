@@ -206,6 +206,10 @@ docker compose -f prod.yaml exec backup backup.sh --no-filestore
 
 Restoring that dump restores the filestore as of the last full backup.
 
+Runs can overlap: while one run is still syncing a filestore (for example, the first
+upload), the scheduled or manual runs that start meanwhile back up the databases and
+skip that filestore, with a message in their log.
+
 ## Restoring
 
 `restore.sh` downloads a dump, restores it into a new database, and restores the

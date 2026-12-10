@@ -9,6 +9,9 @@
 #      --no-filestore, to make a manual dump-only backup:
 #
 #        docker compose exec backup backup.sh --no-filestore
+#      Only one run at a time syncs each filestore: while another run is still
+#      syncing it (like a first upload, which can take days), this run backs up
+#      the database and skips the filestore.
 #   3. Apply retention, only when the dump of this run succeeded, so the last
 #      good dump is never deleted.
 # Interrupted runs are resumable: rclone skips files already uploaded.
@@ -60,13 +63,22 @@ backup_database() {
     if ! $backup_filestore; then
         log "Skipping the filestore of $db (--no-filestore)"
     elif [ -d "$FILESTORE_DIR/$db" ]; then
-        log "Syncing filestore of $db"
-        if ! rclone sync "$FILESTORE_DIR/$db" "$DST/filestore/$db" \
-            --backup-dir "$DST/filestore-deleted/$db/$ts" --stats-one-line \
-            --stats 10m --stats-log-level NOTICE; then
-            log "ERROR: filestore sync of $db failed"
-            return 1
+        # The lock is released when descriptor 9 is closed, or when the
+        # process ends, whatever the reason
+        exec 9>"/tmp/filestore-$db.lock"
+        if ! flock -n 9; then
+            log "Another run is still syncing the filestore of $db, skipping it"
+        else
+            log "Syncing filestore of $db"
+            if ! rclone sync "$FILESTORE_DIR/$db" "$DST/filestore/$db" \
+                --backup-dir "$DST/filestore-deleted/$db/$ts" --stats-one-line \
+                --stats 10m --stats-log-level NOTICE; then
+                exec 9>&-
+                log "ERROR: filestore sync of $db failed"
+                return 1
+            fi
         fi
+        exec 9>&-
     else
         log "No filestore found for $db, skipping it"
     fi
@@ -176,11 +188,6 @@ case "${1:-}" in
     ;;
 esac
 
-exec 9>/tmp/backup.lock
-if ! flock -n 9; then
-    log "Another backup is still running, skipping this one"
-    exit 0
-fi
 logfile=$(mktemp)
 summary=$(mktemp)
 trap 'rm -f "$logfile" "$summary"' EXIT
