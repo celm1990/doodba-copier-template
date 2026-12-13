@@ -111,6 +111,23 @@ jobs:
         env:
           DOODBA_GITHUB_TOKEN: {{ "${{ secrets.DOODBA_GITHUB_TOKEN }}" }}
         run: |
+          {%- if odoo_oci_image %}
+          # Reuse image layers from the registry; only pushes and manual runs
+          # refresh the cache, so pull requests can't pollute it
+          cache_ref={{ odoo_oci_image }}:{{ project_name }}-{{ odoo_version }}-buildcache
+          {
+            echo "services:"
+            echo "  odoo:"
+            echo "    build:"
+            echo "      cache_from:"
+            echo "        - type=registry,ref=$cache_ref"
+            if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+              echo "      cache_to:"
+              echo "        - type=registry,ref=$cache_ref,mode=max,ignore-error=true"
+            fi
+          } > .docker/build-cache.yaml
+          export COMPOSE_FILE="$COMPOSE_FILE:.docker/build-cache.yaml"
+          {%- endif %}
           docker network create inverseproxy_shared
           docker compose --project-name odoo up -d --build --remove-orphans
           docker compose --project-name odoo down
@@ -124,7 +141,9 @@ jobs:
         id: install
         if: {{ "${{ steps.list_private.outputs.PRIVATE_ADDONS_COUNT > 0 }}" }}
         run: |
-          docker compose --project-name odoo run --rm odoo addons init --private
+          # Install only dependencies; private addons are installed once,
+          # together with their tests, in the next step
+          docker compose --project-name odoo run --rm odoo addons init --private --dependencies
           addons_list=$(docker compose --project-name odoo run --rm odoo addons list --private)
           path_addons_list=$(docker compose --project-name odoo run --rm odoo addons list -f --private)
           echo "addons_list: $addons_list"
