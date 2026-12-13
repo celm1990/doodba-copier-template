@@ -87,6 +87,8 @@ def test_backup_rclone_config(
     )["services"]
     assert "db" not in services
     assert set(services["backup"]["depends_on"]) == {"smtp"}
+    # Its host comes from .docker/db-access.env, managed outside the template
+    assert services["backup"]["environment"]["PGHOST"] == "db"
     dockerfile = (rclone_smtp / "backup" / "Dockerfile").read_text()
     assert re.search(r"^FROM postgres:\d+-alpine$", dockerfile, re.MULTILINE)
     # Prod: own image, read-only filestore and credentials with fixed names
@@ -97,6 +99,12 @@ def test_backup_rclone_config(
     assert backup["volumes"][0]["target"] == "/mnt/filestore"
     assert backup["volumes"][0]["read_only"] is True
     assert backup["environment"]["DST"] == "gdrive:odoo-backups/myproject"
+    # The bundled database is reached without .docker/db-access.env, as Odoo does
+    odoo = DockerClient(compose_files=[rclone / "prod.yaml"]).compose.config(
+        return_json=True
+    )["services"]["odoo"]
+    assert backup["environment"]["PGHOST"] == odoo["environment"]["PGHOST"]
+    assert backup["environment"]["PGHOST"].endswith("-db")
     assert backup["environment"]["RCLONE_CONFIG_GDRIVE_TYPE"] == "drive"
     assert "\nRCLONE_DRIVE_TOKEN=\n" in (rclone / ".docker" / "backup.env").read_text()
     # Devel and test: rclone in the Odoo image, with read-only access; devel can

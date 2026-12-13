@@ -154,6 +154,10 @@ services:
     env_file:
       - .docker/backup.env
       - .docker/db-access.env
+    {%- if postgres_version %}
+    environment:
+      PGHOST: {{ _key }}-db
+    {%- endif %}
     restart: unless-stopped
     {%- if postgres_version or smtp_relay_host %}
     depends_on:
