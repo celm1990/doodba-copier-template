@@ -1,0 +1,72 @@
+{%- raw -%}
+# Back up this project's production databases on demand by running the backup
+# playbook of the infrastructure repository, which waits for the backup to
+# finish. The report is mailed as in scheduled backups.
+#
+# Requirements: the same as deploy.yml
+name: backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      filestore:
+        description: Also sync the filestore (a first upload can take days)
+        type: boolean
+        default: false
+
+env:
+  INFRA_REPOSITORY: celm1990/doodba-infrastructure
+  # Inventory projects are named after their repository
+  PROJECT: ${{ github.event.repository.name }}
+  FILESTORE: ${{ inputs.filestore }}
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: backup-${{ github.event.repository.name }}
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    # Configure required reviewers in the `production` environment
+    environment: production
+    # The playbook fails the backup after 5 hours
+    timeout-minutes: 330
+    steps:
+      - name: Validate inputs
+        run: |
+          [[ "$PROJECT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "Invalid project: $PROJECT"; exit 1; }
+          [[ "$FILESTORE" =~ ^(true|false)$ ]] || { echo "Invalid filestore: $FILESTORE"; exit 1; }
+      - name: Check backup permission
+        env:
+          # Needs read:org (classic) or Members: read (fine-grained)
+          GH_TOKEN: ${{ secrets.DOODBA_GITHUB_TOKEN }}
+          # Who launched or re-ran the workflow
+          ACTOR: ${{ github.triggering_actor }}
+          DEPLOY_TEAM: odoo-deployers
+        run: |
+          state=$(gh api "orgs/$GITHUB_REPOSITORY_OWNER/teams/$DEPLOY_TEAM/memberships/$ACTOR" \
+            --jq .state 2>/dev/null || true)
+          [ "$state" = active ] || {
+            echo "::error::$ACTOR is not an active member of team $DEPLOY_TEAM, required to back up"
+            exit 1
+          }
+      # Checked out at the workspace root: its setup action and ansible.cfg
+      # expect to run from there
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.INFRA_REPOSITORY }}
+          token: ${{ secrets.DOODBA_GITHUB_TOKEN }}
+      - uses: ./.github/actions/setup
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+          gcp-workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          gcp-service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: Back up
+        run: |
+          ansible-playbook -i inventories/production.yaml playbooks/backup-odoo.yaml \
+            -e deploy_project="${PROJECT//./\\.}" -e backup_filestore="$FILESTORE"
+{%- endraw %}

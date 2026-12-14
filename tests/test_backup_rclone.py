@@ -67,6 +67,14 @@ def test_backup_rclone_config(
     )
     # Duplicity questions are not asked; report ones only with an SMTP relay
     assert not (DUPLICITY_QUESTIONS | REPORT_QUESTIONS) & _answers(rclone)
+    # Only rclone backups can be run on demand, databases only by default
+    assert not (duplicity / ".github" / "workflows" / "backup.yml").exists()
+    workflow = yaml.safe_load(
+        (rclone / ".github" / "workflows" / "backup.yml").read_text()
+    )
+    assert (
+        workflow[True]["workflow_dispatch"]["inputs"]["filestore"]["default"] is False
+    )
     rclone_smtp = tmp_path / "rclone-smtp"
     _render(
         cloned_template,
