@@ -173,7 +173,9 @@ jobs:
           echo "COVERAGE_REPORT_OK=$coverage_report_ok"
           echo "COVERAGE_REPORT_OK=$coverage_report_ok" >> "$GITHUB_OUTPUT"
       - name: Copy coverage.xml to host
-        if: {{ "${{ steps.list_private.outputs.PRIVATE_ADDONS_COUNT > 0 && steps.check_coverage.outputs.COVERAGE_REPORT_OK != 'No data to report.'}}" }}
+        if:
+          {{ "${{ steps.list_private.outputs.PRIVATE_ADDONS_COUNT > 0 &&" }}
+          {{ "steps.check_coverage.outputs.COVERAGE_REPORT_OK != 'No data to report.'}}" }}
         run: |
           docker compose --project-name odoo run --rm odoo \
             coverage report -m --data-file=/var/lib/odoo/coverage
@@ -183,7 +185,9 @@ jobs:
           docker cp odoo:/var/lib/odoo/coverage.xml ./coverage.xml
           docker compose --project-name odoo down
       - uses: codecov/codecov-action@v7
-        if: {{ "${{ steps.list_private.outputs.PRIVATE_ADDONS_COUNT > 0 && steps.check_coverage.outputs.COVERAGE_REPORT_OK != 'No data to report.'}}" }}
+        if:
+          {{ "${{ steps.list_private.outputs.PRIVATE_ADDONS_COUNT > 0 &&" }}
+          {{ "steps.check_coverage.outputs.COVERAGE_REPORT_OK != 'No data to report.'}}" }}
         with:
           token: {{ "${{ secrets.CODECOV_TOKEN }}" }}
           # Uploading is reporting only: a Codecov outage must not block the
