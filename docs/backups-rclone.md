@@ -229,6 +229,9 @@ docker compose -f prod.yaml exec backup rclone lsf :drive:db/prod
 # A specific dump, keeping the original database name (it must not exist)
 docker compose -f prod.yaml run --rm -v filestore:/mnt/restore backup \
     restore.sh prod prod_20250101T230000Z.dump
+
+# Only the database; it doesn't need the filestore volume, so `exec` works too
+docker compose -f prod.yaml exec backup restore.sh --no-filestore prod latest prod_copy
 ```
 
 It refuses to overwrite an existing database or a non-empty filestore folder. It runs:
@@ -242,6 +245,10 @@ It refuses to overwrite an existing database or a non-empty filestore folder. It
    are also restored.
 4. `chown` of the restored filestore to `ODOO_UID:ODOO_GID` (default `1000:1000`, the
    Doodba Odoo user).
+
+With `--no-filestore`, steps 3 and 4 are skipped. Attachments stored in the filestore
+are then missing in Odoo, and the cached CSS and JS assets are deleted from the restored
+database, so Odoo generates them again.
 
 If the restored database is not going to be production, neutralize it before starting
 Odoo, so it does not send emails or run production integrations (Odoo 16 and later):
@@ -319,14 +326,19 @@ docker compose run --rm odoo sh -c 'rclone lsf "$BACKUP_DST/db/prod"'
 docker compose stop odoo
 # Latest dump of "prod" into the database Odoo uses ($PGDATABASE: devel in devel)
 docker compose run --rm odoo restore-from-backup -f prod
+# Or only the database, without downloading the filestore
+docker compose run --rm odoo restore-from-backup -f --no-filestore prod
 docker compose up -d odoo
 ```
 
-`restore-from-backup [-f] DB [DUMP|latest] [TARGET_DB]` restores the latest dump unless
-you give its file name, into `TARGET_DB` (default `$PGDATABASE`). Without `-f`, it
-refuses to replace an existing database or filestore. Like `restore.sh`, it also
-restores the `filestore-deleted` files needed by older dumps, and neutralizes the
-database in Odoo 16 and later.
+`restore-from-backup [-f] [--no-filestore] DB [DUMP|latest] [TARGET_DB]` restores the
+latest dump unless you give its file name, into `TARGET_DB` (default `$PGDATABASE`).
+Without `-f`, it refuses to replace an existing database or filestore. Like
+`restore.sh`, it also restores the `filestore-deleted` files needed by older dumps, and
+neutralizes the database in Odoo 16 and later.
+
+With `--no-filestore`, it restores only the database, as `restore.sh` does. If the
+target database already had a filestore, it is kept as is, even with `-f`.
 
 In devel, the `restore-from-backup` invoke task does the same, stopping and starting
 Odoo for you:
@@ -334,6 +346,8 @@ Odoo for you:
 ```sh
 # Latest dump of "prod" into the devel database
 invoke restore-from-backup prod
+# Only the database, without downloading the filestore
+invoke restore-from-backup prod --no-filestore
 # A specific dump into another database; asks before replacing it, unless --force
 invoke restore-from-backup prod --dump prod_20261206T030000Z.dump --dbname prod_copy
 ```
