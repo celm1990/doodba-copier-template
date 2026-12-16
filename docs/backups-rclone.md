@@ -234,7 +234,9 @@ docker compose -f prod.yaml run --rm -v filestore:/mnt/restore backup \
 It refuses to overwrite an existing database or a non-empty filestore folder. It runs:
 
 1. `rclone copyto` of the dump to a temporary folder.
-2. `createdb` and `pg_restore --no-owner -j $RESTORE_JOBS` (default 4 jobs).
+2. `createdb`, `psql` to create the `unaccent` extension and mark it as `IMMUTABLE` (as
+   Odoo does, but dumps do not save it), and `pg_restore --no-owner -j $RESTORE_JOBS`
+   (default 4 jobs).
 3. `rclone copy` of `filestore/<db>`, plus every `filestore-deleted/<db>/<timestamp>`
    folder newer than the dump with `--ignore-existing`, so files deleted after the dump
    are also restored.

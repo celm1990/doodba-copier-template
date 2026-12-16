@@ -310,5 +310,65 @@ def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
         assert subject in headers.splitlines()
         assert body.startswith("Databases backed up (2):\n  - prod\n  - prod2\n")
         assert "Failed" not in body.split("Log:", 1)[0]
+        # Both restore scripts restore indexes that use unaccent, which Odoo marks as
+        # IMMUTABLE
+        backup_run(
+            "psql",
+            "-d",
+            "prod2",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "CREATE EXTENSION unaccent",
+            "-c",
+            "ALTER FUNCTION unaccent(text) IMMUTABLE",
+            "-c",
+            "CREATE TABLE t AS SELECT 'é'::text AS name",
+            "-c",
+            "CREATE INDEX t_name_index ON t (unaccent(name))",
+        )
+        write_filestore(
+            "mkdir -p /mnt/restore/filestore/prod2/ab"
+            " && echo one > /mnt/restore/filestore/prod2/ab/abc1"
+        )
+        time.sleep(1)
+        backup_run("backup.sh")
+        docker.compose.run(
+            "backup",
+            ["restore.sh", "prod2", "latest", "restored1"],
+            remove=True,
+            tty=False,
+            volumes=[("filestore", "/mnt/restore")],
+        )
+        # restore-from-backup runs here with a fake odoo to avoid building its image
+        script = (
+            single_project_path / "odoo" / "custom" / "rclone" / "restore-from-backup"
+        ).read_text()
+        backup_run(
+            "sh",
+            "-c",
+            "echo '#!/bin/sh' > /usr/local/bin/odoo && chmod +x /usr/local/bin/odoo",
+        )
+        docker.compose.execute(
+            "backup",
+            ["bash", "-c", script, "restore", "prod2", "latest", "restored2"],
+            tty=False,
+            envs={
+                "BACKUP_DST": "bk:odoo/project",
+                "FILESTORE_DIR": "/tmp/filestore",
+            },
+        )
+        for restored_db in ("restored1", "restored2"):
+            assert (
+                backup_run(
+                    "psql",
+                    "-d",
+                    restored_db,
+                    "-AtXc",
+                    "SELECT count(*) FROM pg_indexes WHERE indexname = 't_name_index'",
+                )
+                == "1"
+            )
+        assert backup_run("cat", "/tmp/filestore/restored2/ab/abc1") == "one"
     finally:
         docker.compose.down(remove_orphans=True, volumes=True)

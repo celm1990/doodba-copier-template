@@ -78,6 +78,11 @@ rclone copyto "$DST/db/$db/$dump" "$workdir/$dump"
 
 log "Restoring $dump into database $target"
 createdb "$target"
+# pg_dump does not save the IMMUTABLE flag that Odoo sets on unaccent, and the
+# indexes that use it need it
+psql -d "$target" -qX -v ON_ERROR_STOP=1 \
+    -c "CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public" \
+    -c "ALTER FUNCTION public.unaccent(text) IMMUTABLE"
 pg_restore --no-owner --no-privileges --exit-on-error -j "$RESTORE_JOBS" \
     -d "$target" "$workdir/$dump"
 
