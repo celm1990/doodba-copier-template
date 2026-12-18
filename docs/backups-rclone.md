@@ -212,9 +212,9 @@ skip that filestore, with a message in their log.
 
 ## Restoring
 
-`restore.sh` downloads a dump, restores it into a new database, and restores the
-filestore of that dump into the filestore volume. It needs the filestore volume mounted
-with write access in `/mnt/restore`, so run it with `docker compose run`, not with
+`restore.sh` downloads a dump, restores it into a database, and restores the filestore
+of that dump into the filestore volume. It needs the filestore volume mounted with write
+access in `/mnt/restore`, so run it with `docker compose run`, not with
 `docker compose exec` (the running service mounts the filestore read-only in another
 path, and the script refuses to restore it into the container's own filesystem):
 
@@ -230,21 +230,30 @@ docker compose -f prod.yaml exec backup rclone lsf :drive:db/prod
 docker compose -f prod.yaml run --rm -v filestore:/mnt/restore backup \
     restore.sh prod prod_20250101T230000Z.dump
 
+# Replace an existing database, syncing its filestore
+docker compose -f prod.yaml run --rm -v filestore:/mnt/restore backup \
+    restore.sh -f prod latest prod_copy
+
 # Only the database; it doesn't need the filestore volume, so `exec` works too
 docker compose -f prod.yaml exec backup restore.sh --no-filestore prod latest prod_copy
 ```
 
-It refuses to overwrite an existing database or a non-empty filestore folder. It runs:
+Without `-f`, it refuses to replace an existing database or a non-empty filestore
+folder. With `-f`, it drops the database and syncs the existing filestore instead of
+deleting it, so only the new or changed files are downloaded. It runs:
 
-1. `rclone copyto` of the dump to a temporary folder.
-2. `createdb`, `psql` to create the `unaccent` extension and mark it as `IMMUTABLE` (as
-   Odoo does, but dumps do not save it), and `pg_restore --no-owner -j $RESTORE_JOBS`
-   (default 4 jobs).
-3. `rclone copy` of `filestore/<db>`, plus every `filestore-deleted/<db>/<timestamp>`
-   folder newer than the dump with `--ignore-existing`, so files deleted after the dump
-   are also restored.
+1. `rclone copyto` of the dump to a temporary folder (`$RESTORE_TMP`, default `/tmp`),
+   so it can be restored in parallel.
+2. `dropdb` with `-f`, `createdb`, `psql` to create the `unaccent` extension and mark it
+   as `IMMUTABLE` (as Odoo does, but dumps do not save it), and
+   `pg_restore --no-owner -j $RESTORE_JOBS` (4 jobs in the backup image). With
+   `RESTORE_JOBS=1`, step 1 is skipped and the dump is streamed into `pg_restore`, so it
+   needs no disk space for the dump.
+3. `rclone sync` of `filestore/<db>`, which also removes the files that are not in the
+   backup, plus every `filestore-deleted/<db>/<timestamp>` folder newer than the dump
+   with `--ignore-existing`, so files deleted after the dump are also restored.
 4. `chown` of the restored filestore to `ODOO_UID:ODOO_GID` (default `1000:1000`, the
-   Doodba Odoo user).
+   Doodba Odoo user), when it runs as root.
 
 With `--no-filestore`, steps 3 and 4 are skipped. Attachments stored in the filestore
 are then missing in Odoo, and the cached CSS and JS assets are deleted from the restored
@@ -263,9 +272,12 @@ To restore into another server, follow the same steps in a project with the same
 ## Restoring in devel or test
 
 The `backup` service only exists in production. In devel and test, the Odoo image
-includes rclone and `restore-from-backup`, which restores a dump and its filestore
-straight from the backups, without writing the dump to disk. It uses a read-only token,
-so nothing done from devel or test can delete or change the backups.
+includes rclone and `restore-from-backup`, which is the same script as `restore.sh`
+(both are generated from `backup/restore.sh.jinja` in the template) and restores a dump
+and its filestore straight from the backups into the filestore of the Odoo volume. Here
+`RESTORE_JOBS` defaults to 1, so the dump is streamed, without writing it to disk. It
+uses a read-only token, so nothing done from devel or test can delete or change the
+backups.
 
 ### 1. Get a read-only token
 
@@ -332,13 +344,13 @@ docker compose up -d odoo
 ```
 
 `restore-from-backup [-f] [--no-filestore] DB [DUMP|latest] [TARGET_DB]` restores the
-latest dump unless you give its file name, into `TARGET_DB` (default `$PGDATABASE`).
-Without `-f`, it refuses to replace an existing database or filestore. Like
-`restore.sh`, it also restores the `filestore-deleted` files needed by older dumps, and
+latest dump unless you give its file name, into `TARGET_DB` (default `$PGDATABASE`). It
+works as `restore.sh`: without `-f`, it refuses to replace an existing database or
+filestore, and with `-f` it syncs the existing filestore instead of deleting it. It also
 neutralizes the database in Odoo 16 and later.
 
-With `--no-filestore`, it restores only the database, as `restore.sh` does. If the
-target database already had a filestore, it is kept as is, even with `-f`.
+With `--no-filestore`, it restores only the database. If the target database already had
+a filestore, it is kept as is, even with `-f`.
 
 In devel, the `restore-from-backup` invoke task does the same, stopping and starting
 Odoo for you:

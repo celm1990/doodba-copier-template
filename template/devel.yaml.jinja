@@ -75,6 +75,7 @@ services:
       # Remotes are configured with environment variables, not with a config file
       RCLONE_CONFIG: /dev/null
       RCLONE_DRIVE_SCOPE: drive.readonly
+      RESTORE_FILESTORE_DIR: /var/lib/odoo/filestore
       {%- endif %}
     volumes:
       - ./odoo/custom:/opt/odoo/custom:ro,z

@@ -1,6 +1,5 @@
 """Tests for the backup engine selection (duplicity or rclone)."""
 
-import os
 import re
 import time
 from pathlib import Path
@@ -117,9 +116,12 @@ def test_backup_rclone_config(
     assert "\nRCLONE_DRIVE_TOKEN=\n" in (rclone / ".docker" / "backup.env").read_text()
     # Devel and test: rclone in the Odoo image, with read-only access; devel can
     # share one credentials file among all the projects
-    assert os.access(
-        rclone / "odoo" / "custom" / "rclone" / "restore-from-backup", os.X_OK
-    )
+    # Both images get the same restore script, as a copy (the odoo image installs
+    # it with `install -m 755`, as copier doesn't make it executable)
+    restore_from_backup = rclone / "odoo" / "custom" / "rclone" / "restore-from-backup"
+    assert not restore_from_backup.is_symlink()
+    restore_sh = (rclone / "backup" / "restore.sh").read_text()
+    assert restore_from_backup.read_text() == restore_sh
     shared_env = tmp_path / "shared-rclone.env"
     shared_env.write_text("RCLONE_DRIVE_TOKEN=shared\n")
     monkeypatch.setenv("DOODBA_RCLONE_ENV_FILE", str(shared_env))
@@ -131,6 +133,7 @@ def test_backup_rclone_config(
         assert env["BACKUP_DST"] == "gdrive:odoo-backups/myproject"
         assert env["RCLONE_DRIVE_SCOPE"] == "drive.readonly"
         assert env["RCLONE_DRIVE_TOKEN"] == token
+        assert env["RESTORE_FILESTORE_DIR"] == "/var/lib/odoo/filestore"
         # The isolated network lets rclone reach the Drive API and refresh tokens
         allowed = services["gatekeeper"]["environment"]["ALLOWED_HOSTS"].split()
         assert {"oauth2.googleapis.com", "www.googleapis.com"} <= set(allowed)
@@ -172,8 +175,8 @@ def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
     def backup_run(*command: str) -> str:
         return docker.compose.execute("backup", list(command), tty=False)
 
-    def write_filestore(script: str):
-        docker.compose.run(
+    def write_filestore(script: str) -> str:
+        return docker.compose.run(
             "backup",
             ["sh", "-c", script],
             remove=True,
@@ -343,25 +346,17 @@ def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
             tty=False,
             volumes=[("filestore", "/mnt/restore")],
         )
-        # restore-from-backup runs here with a fake odoo to avoid building its image
-        script = (
-            single_project_path / "odoo" / "custom" / "rclone" / "restore-from-backup"
-        ).read_text()
-        backup_run(
-            "sh",
-            "-c",
-            "echo '#!/bin/sh' > /usr/local/bin/odoo && chmod +x /usr/local/bin/odoo",
-        )
+        # restore-from-backup in the odoo image is the same script; it runs here to
+        # avoid building that image, streaming the dump as it does there
 
         def restore_from_backup(*args: str) -> str:
-            return docker.compose.execute(
+            return docker.compose.run(
                 "backup",
-                ["bash", "-c", script, "restore", *args],
+                ["restore.sh", *args],
+                envs={"RESTORE_JOBS": "1"},
+                remove=True,
                 tty=False,
-                envs={
-                    "BACKUP_DST": "bk:odoo/project",
-                    "FILESTORE_DIR": "/tmp/filestore",
-                },
+                volumes=[("filestore", "/mnt/restore")],
             )
 
         restore_from_backup("prod2", "latest", "restored2")
@@ -376,28 +371,38 @@ def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
                 )
                 == "1"
             )
-        assert backup_run("cat", "/tmp/filestore/restored2/ab/abc1") == "one"
-        # With --no-filestore both restore only the dump, without the cached assets,
-        # whose files would be missing; restore.sh doesn't need the filestore volume
+        restored2_file = "/mnt/restore/filestore/restored2/ab/abc1"
+        assert write_filestore(f"cat {restored2_file}") == "one"
+        # Without -f, an existing database is not replaced
+        with pytest.raises(DockerException):
+            restore_from_backup("prod2", "latest", "restored2")
+        # With --no-filestore it restores only the dump, without the cached assets,
+        # whose files would be missing, and doesn't need the filestore volume
         backup_run("restore.sh", "--no-filestore", "prod2", "latest", "dumponly1")
-        restore_from_backup("--no-filestore", "prod2", "latest", "dumponly2")
         # An existing filestore is kept, even when replacing the database
-        backup_run("sh", "-c", "echo mine > /tmp/filestore/restored2/ab/abc1")
+        write_filestore(f"echo mine > {restored2_file}")
         restore_from_backup("-f", "--no-filestore", "prod2", "latest", "restored2")
-        assert backup_run("cat", "/tmp/filestore/restored2/ab/abc1") == "mine"
+        assert write_filestore(f"cat {restored2_file}") == "mine"
+        query = "SELECT url FROM ir_attachment ORDER BY url"
         for restored_db, urls in (
             ("restored1", "/logo.png\n/web/assets/1/a.js"),
             ("dumponly1", "/logo.png"),
-            ("dumponly2", "/logo.png"),
             ("restored2", "/logo.png"),
         ):
-            query = "SELECT url FROM ir_attachment ORDER BY url"
             assert backup_run("psql", "-d", restored_db, "-AtXc", query) == urls
-        backup_run("test", "!", "-e", "/mnt/restore/filestore/dumponly1")
-        backup_run("test", "!", "-e", "/tmp/filestore/dumponly2")
+        write_filestore("test ! -e /mnt/restore/filestore/dumponly1")
+        # With -f, the existing filestore is synced, not deleted: changed files are
+        # restored and files that are not in the backup are removed
+        write_filestore("echo extra > /mnt/restore/filestore/restored2/ab/extra")
+        restore_from_backup("-f", "prod2", "latest", "restored2")
+        assert write_filestore(
+            f"cat {restored2_file} && ls /mnt/restore/filestore/restored2/ab"
+        ).split() == ["one", "abc1"]
+        assert (
+            backup_run("psql", "-d", "restored2", "-AtXc", query)
+            == "/logo.png\n/web/assets/1/a.js"
+        )
         with pytest.raises(DockerException):
             backup_run("restore.sh", "--bogus", "prod2")
-        with pytest.raises(DockerException):
-            restore_from_backup("--bogus", "prod2")
     finally:
         docker.compose.down(remove_orphans=True, volumes=True)

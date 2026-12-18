@@ -6,6 +6,8 @@ FROM rclone/rclone:${RCLONE_VERSION} AS rclone
 FROM postgres:{{ postgres_version or pg_per_odoo[odoo_version]['latest'] }}-alpine
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 COPY entrypoint.sh backup.sh restore.sh /usr/local/bin/
+# Restore dumps in parallel, downloading them first (see restore.sh)
+ENV RESTORE_JOBS=4
 # Remotes are configured with RCLONE_CONFIG_* variables; an empty config file
 # avoids a warning on every rclone call
 RUN chmod a+x /usr/local/bin/entrypoint.sh /usr/local/bin/backup.sh \
