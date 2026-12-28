@@ -140,6 +140,42 @@ def test_backup_rclone_config(
         assert len(allowed) == len(set(allowed))
 
 
+def test_backup_rclone_restore_in_odoo_image(
+    cloned_template: Path, single_project_path: Path, supported_odoo_version: float
+):
+    """The restore script runs in the odoo image, where sh is dash, not busybox."""
+    _render(
+        cloned_template,
+        single_project_path,
+        {
+            "backup_dst": "bk:odoo/project",
+            "backup_engine": "rclone",
+            "odoo_version": supported_odoo_version,
+        },
+    )
+    docker = DockerClient(
+        compose_project_directory=single_project_path, compose_files=["devel.yaml"]
+    )
+    try:
+        docker.compose.build(["odoo"])
+        # The odoo service shares its network
+        docker.compose.up(["gatekeeper"], detach=True)
+        # Without arguments it shows the usage, before needing the database
+        with pytest.raises(DockerException) as error:
+            docker.compose.run(
+                "odoo",
+                entrypoint="restore-from-backup",
+                dependencies=False,
+                remove=True,
+                tty=False,
+            )
+        assert error.value.return_code == 2
+        assert "Usage: restore.sh [-f]" in error.value.stdout
+        assert "Illegal option" not in error.value.stderr
+    finally:
+        docker.compose.down(remove_orphans=True, volumes=True)
+
+
 def test_backup_rclone_run(cloned_template: Path, single_project_path: Path):
     """Back up a database and its filestore with rclone, and restore them."""
     _render(

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Restore a database dump and its filestore from the rclone backups in $DST.
 #
 # Usage: restore.sh [-f] [--no-filestore] DB [DUMP|latest] [TARGET_DB]
@@ -16,7 +16,6 @@
 #   docker compose run --rm -v <volume>:/mnt/restore backup restore.sh DB
 #   docker compose run --rm odoo restore-from-backup -f DB
 set -eu
-# shellcheck disable=SC3040
 set -o pipefail
 
 # The odoo service gets it as BACKUP_DST
@@ -141,7 +140,6 @@ else
     deleted_dirs=$(rclone lsf --dirs-only "$DST/filestore-deleted/$db" 2>/dev/null || true)
     for dir in $deleted_dirs; do
         dir=${dir%/}
-        # shellcheck disable=SC3012 # supported by busybox and dash
         if ! [ "$dir" \< "$ts" ]; then
             log "Restoring filestore files deleted in $dir"
             rclone copy --ignore-existing "$DST/filestore-deleted/$db/$dir" "$dest"
