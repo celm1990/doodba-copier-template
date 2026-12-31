@@ -112,4 +112,14 @@ jobs:
           steps.precommit.outputs.automerge
         env:
           GH_TOKEN: {{ "${{ secrets.DOODBA_GITHUB_TOKEN }}" }}
-        run: gh pr merge --auto --squash "{{ "${{ steps.pr.outputs.pull-request-number }}" }}"
+          PR_NUMBER: {{ "${{ steps.pr.outputs.pull-request-number }}" }}
+        run: |
+          # The PR already exists, so a repository that does not allow auto-merge
+          # must not fail the job: leave a comment to get it merged by hand
+          if ! output="$(gh pr merge --auto --squash "$PR_NUMBER" 2>&1)"; then
+            echo "$output"
+            echo "::warning::Could not enable auto-merge on PR #$PR_NUMBER"
+            printf 'Could not enable auto-merge, merge this PR manually.\n\n```\n%s\n```\n' \
+              "$output" | gh pr comment "$PR_NUMBER" --body-file - ||
+              echo "::warning::Could not comment on PR #$PR_NUMBER"
+          fi
